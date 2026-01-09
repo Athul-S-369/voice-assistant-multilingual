@@ -392,7 +392,8 @@ def process_audio():
                 'text': text,
                 'response': translated_response,  # Response in user's language
                 'english_response': response if current_language != "english" else None,
-                'language': current_language.capitalize(),
+                'language': current_language.capitalize(),  # For display
+                'language_code': current_language.lower(),  # For TTS (lowercase)
                 'detected_language': detected_lang,  # Add detected language for confirmation
                 'success': True
             })
@@ -503,12 +504,18 @@ def text_to_speech():
         # Fallback to gTTS
         if audio_path is None:
             lang_code = language_handler.language_codes_tts.get(language.lower(), 'en')
+            print(f"TTS: Using gTTS for language '{language}' (code: {lang_code})")
             with tempfile.NamedTemporaryFile(delete=False, suffix='.mp3') as tmp_file:
                 audio_path = tmp_file.name
             
-            from gtts import gTTS
-            tts = gTTS(text=text, lang=lang_code, slow=False)
-            tts.save(audio_path)
+            try:
+                from gtts import gTTS
+                tts = gTTS(text=text, lang=lang_code, slow=False)
+                tts.save(audio_path)
+                print(f"TTS: gTTS audio saved to {audio_path}, size: {os.path.getsize(audio_path)} bytes")
+            except Exception as e:
+                print(f"TTS: gTTS error: {e}")
+                raise
         
         # Read file and encode to base64
         with open(audio_path, 'rb') as f:
@@ -527,6 +534,9 @@ def text_to_speech():
         })
     
     except Exception as e:
+        print(f"TTS Error: {e}")
+        import traceback
+        traceback.print_exc()
         return jsonify({'error': str(e), 'success': False}), 500
     finally:
         # Clean up

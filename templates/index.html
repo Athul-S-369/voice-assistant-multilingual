@@ -418,6 +418,104 @@
             document.getElementById('languageIndicator').textContent = `Language: ${lang}`;
         }
 
+        // Function to speak the response using TTS API
+        async function speakResponse(text, language) {
+            try {
+                if (!text || text.trim().length === 0) {
+                    console.log('TTS: Empty text, skipping');
+                    return;
+                }
+                
+                console.log(`TTS: Requesting speech for language: ${language}, text length: ${text.length}`);
+                updateStatus('🔊 Speaking response...');
+                
+                const response = await fetch('/api/tts', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        text: text,
+                        language: language.toLowerCase()
+                    })
+                });
+                
+                if (!response.ok) {
+                    const errorText = await response.text();
+                    console.error('TTS request failed:', response.status, errorText);
+                    updateStatus('⚠️ Could not generate speech, showing text only');
+                    return;
+                }
+                
+                const data = await response.json();
+                console.log('TTS response:', { success: data.success, hasAudio: !!data.audio, engine: data.tts_engine });
+                
+                if (data.success && data.audio) {
+                    try {
+                        // Decode base64 audio
+                        const audioData = atob(data.audio);
+                        const arrayBuffer = new ArrayBuffer(audioData.length);
+                        const view = new Uint8Array(arrayBuffer);
+                        for (let i = 0; i < audioData.length; i++) {
+                            view[i] = audioData.charCodeAt(i);
+                        }
+                        
+                        // Create audio blob and play
+                        const blob = new Blob([arrayBuffer], { type: data.mime_type || 'audio/mpeg' });
+                        const audioUrl = URL.createObjectURL(blob);
+                        const audio = new Audio(audioUrl);
+                        
+                        // Set volume
+                        audio.volume = 1.0;
+                        
+                        audio.onloadeddata = () => {
+                            console.log('TTS: Audio loaded, duration:', audio.duration);
+                        };
+                        
+                        audio.onended = () => {
+                            console.log('TTS: Audio playback finished');
+                            URL.revokeObjectURL(audioUrl);
+                            if (isListening) {
+                                updateStatus('🎤 Listening... Ask another question or say "stop" to end.');
+                            }
+                        };
+                        
+                        audio.onerror = (error) => {
+                            console.error('TTS: Error playing audio:', error, audio.error);
+                            URL.revokeObjectURL(audioUrl);
+                            updateStatus('⚠️ Could not play audio, showing text only');
+                            if (isListening) {
+                                updateStatus('🎤 Listening... Ask another question or say "stop" to end.');
+                            }
+                        };
+                        
+                        // Play audio - handle autoplay restrictions
+                        try {
+                            await audio.play();
+                            console.log(`✓ TTS: Playing audio response in ${language} using ${data.tts_engine || 'gTTS'}`);
+                        } catch (playError) {
+                            console.error('TTS: Play error:', playError);
+                            // Try to play after user interaction
+                            document.addEventListener('click', function playOnce() {
+                                audio.play().catch(e => console.error('TTS: Still cannot play:', e));
+                                document.removeEventListener('click', playOnce);
+                            }, { once: true });
+                            updateStatus('👆 Click anywhere to hear the response');
+                        }
+                    } catch (decodeError) {
+                        console.error('TTS: Error decoding audio:', decodeError);
+                        updateStatus('⚠️ Could not decode audio, showing text only');
+                    }
+                } else {
+                    console.warn('TTS: Generation failed or no audio data:', data);
+                    updateStatus('⚠️ Could not generate speech, showing text only');
+                }
+            } catch (error) {
+                console.error('TTS: Unexpected error:', error);
+                updateStatus('⚠️ Error generating speech, showing text only');
+            }
+        }
+
         // Removed sendMessage function - voice-only interaction
 
         async function toggleVoiceInput() {
@@ -728,6 +826,17 @@
                     if (data.english_response && data.english_response !== data.response) {
                         addMessage(`[English: ${data.english_response}]`, 'system');
                     }
+                    
+                    // Automatically speak the response in the detected language
+                    // Use language_code if available (lowercase), otherwise convert language to lowercase
+                    let detectedLang = (data.language_code || data.language || data.detected_language || 'english').toLowerCase();
+                    console.log('Calling speakResponse with:', { 
+                        text: data.response.substring(0, 50) + '...', 
+                        language: detectedLang,
+                        language_code: data.language_code,
+                        language_display: data.language
+                    });
+                    speakResponse(data.response, detectedLang);
                     
                     // After response, continue listening if still active
                     if (isListening) {
